@@ -33,6 +33,23 @@ namespace {
         if (!info) return "";
         return fmt::format("{}|{}|{}", info->id, std::lround(info->x * 4), std::lround(info->y * 4));
     }
+
+    // The game sorts objects into a grid of sections, and each object remembers
+    // its place. Removing an object whose place is wrong crashes the game.
+    bool isInSection(LevelEditorLayer* layer, GameObject* object) {
+        auto holds = [&](int a, int b) {
+            int slot = object->m_innerSectionIndex;
+            if (a < 0 || b < 0 || slot < 0) return false;
+            if (a >= std::ssize(layer->m_sections) || a >= std::ssize(layer->m_sectionSizes)) return false;
+            auto column = layer->m_sections[a];
+            auto sizes = layer->m_sectionSizes[a];
+            if (!column || !sizes || b >= std::ssize(*column) || b >= std::ssize(*sizes)) return false;
+            auto section = (*column)[b];
+            return section && slot < (*sizes)[b] && slot < std::ssize(*section) && (*section)[slot] == object;
+        };
+        return holds(object->m_outerSectionIndex, object->m_middleSectionIndex)
+            || holds(object->m_middleSectionIndex, object->m_outerSectionIndex);
+    }
 }
 
 EditorSync* EditorSync::host(LevelEditorLayer* layer) {
@@ -202,12 +219,53 @@ bool EditorSync::read(std::string const& key, Value& out) {
     return true;
 }
 
+// Only trust the section check if it agrees with how this level really looks,
+// so a wrong assumption about the game can never make things worse.
+bool EditorSync::canCheckSections() {
+    if (m_sectionsReadable) return *m_sectionsReadable;
+    int checked = 0, good = 0;
+    for (auto const& [object, tracked] : m_byObject) {
+        checked++;
+        good += isInSection(m_layer, object);
+        if (checked >= 200) break;
+    }
+    if (checked == 0) return false;
+    m_sectionsReadable = good * 2 > checked;
+    log::info("Section check: {} of {} objects in place", good, checked);
+    return *m_sectionsReadable;
+}
+
+// Makes an object safe to move or remove. False if it is not in the level.
+bool EditorSync::ensureInSection(GameObject* object, char const* when) {
+    if (!this->canCheckSections() || isInSection(m_layer, object)) return true;
+    bool inLevel = m_layer->m_objects->containsObject(object);
+    if (m_sectionWarnings++ < 50) {
+        log::warn(
+            "Object {} had no section {} (in level: {}, place: {}/{}/{})", object->m_objectID, when, inLevel,
+            object->m_outerSectionIndex, object->m_middleSectionIndex, object->m_innerSectionIndex
+        );
+    }
+    if (!inLevel) return false;
+    // Other lists may still point at it, so never let it be freed.
+    object->retain();
+    m_layer->addToSection(object);
+    return isInSection(m_layer, object);
+}
+
 void EditorSync::removeObject(GameObject* object) {
     m_graveyard.emplace_back(object);
     while (m_graveyard.size() > 256) m_graveyard.pop_front();
     m_removed.insert(object);
     this->untrack(object);
-    m_layer->removeObject(object, true);
+    if (this->ensureInSection(object, "before removing")) {
+        m_layer->removeObject(object, true);
+    }
+    else if (m_layer->m_objects->containsObject(object)) {
+        // Could not be repaired. Hiding it is better than crashing.
+        object->retain();
+        m_layer->m_objects->removeObject(object);
+        object->setVisible(false);
+    }
 }
 
 Value EditorSync::apply(std::string const& key, Value const& value) {
@@ -228,8 +286,10 @@ Value EditorSync::apply(std::string const& key, Value const& value) {
 
     if (existing) {
         // Moving keeps the same object, which is smoother and keeps undo working.
-        if (auto move = moveBetween(this->textOf(existing), *value)) {
+        auto move = moveBetween(this->textOf(existing), *value);
+        if (move && this->ensureInSection(existing, "before moving")) {
             m_layer->m_editorUI->moveObject(existing, ccp(move->first, move->second));
+            this->ensureInSection(existing, "after moving");
             auto text = this->textOf(existing);
             auto now = objectInfo(text), wanted = objectInfo(*value);
             if (now && wanted && std::abs(now->x - wanted->x) < 0.05 && std::abs(now->y - wanted->y) < 0.05) {
@@ -244,6 +304,7 @@ Value EditorSync::apply(std::string const& key, Value const& value) {
     auto object = static_cast<GameObject*>(made->objectAtIndex(0));
     if (existing) this->removeObject(existing);
     this->track(object, key);
+    this->ensureInSection(object, "after creating");
     auto text = this->textOf(object);
     return text.empty() ? value : Value{text};
 }

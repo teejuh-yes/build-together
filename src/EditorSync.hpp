@@ -76,6 +76,8 @@ private:
 
     std::unordered_set<GameObject*> m_removed;
     std::deque<geode::Ref<GameObject>> m_graveyard;
+    std::optional<bool> m_sectionsReadable;
+    int m_sectionWarnings = 0;
 
     bool m_joining = false;
     bool m_fresh = false;
@@ -95,6 +97,8 @@ private:
     void untrack(GameObject* object);
     void report(GameObject* object);
     void removeObject(GameObject* object);
+    bool canCheckSections();
+    bool ensureInSection(GameObject* object, char const* when);
 
     void finishJoining();
     void scanStructure();

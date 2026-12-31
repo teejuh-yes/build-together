@@ -8,7 +8,7 @@
 	},
 	"id": "custom.build-together",
 	"name": "Build Together",
-	"version": "v1.0.0-beta.1",
+	"version": "v1.0.0-beta.2",
 	"developer": "Your Name",
 	"description": "Edit a level with friends at the same time.",
 	"dependencies": {
