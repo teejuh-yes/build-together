@@ -1,0 +1,25 @@
+{
+	"geode": "6.2.0",
+	"gd": {
+		"win": "2.2091",
+		"android": "2.2091",
+		"mac": "2.2091",
+		"ios": "2.2091"
+	},
+	"id": "custom.build-together",
+	"name": "Build Together",
+	"version": "v1.0.0-beta.1",
+	"developer": "Your Name",
+	"description": "Edit a level with friends at the same time.",
+	"dependencies": {
+		"geode.node-ids": ">=v1.23.3"
+	},
+	"settings": {
+		"server-url": {
+			"type": "string",
+			"name": "Server Address",
+			"description": "The relay server to start sessions on. Only the person who starts a session needs to set this: invites include it.",
+			"default": "http://localhost:3000"
+		}
+	}
+}
